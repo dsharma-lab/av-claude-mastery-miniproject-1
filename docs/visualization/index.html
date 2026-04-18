@@ -1,0 +1,884 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Express.js — Module Visualizations</title>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0f1117; color: #e2e8f0;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      height: 100vh; overflow: hidden;
+      display: flex; flex-direction: column;
+    }
+
+    /* ── Header ──────────────────────────────────────────────────────────── */
+    header {
+      padding: 10px 20px; background: #1a1d27;
+      border-bottom: 1px solid #2d3148;
+      display: flex; align-items: center; gap: 16px; flex-shrink: 0;
+    }
+    header h1 { font-size: 15px; font-weight: 600; color: #a5b4fc; letter-spacing: 0.02em; }
+    header p  { font-size: 12px; color: #64748b; }
+
+    /* ── Tabs ─────────────────────────────────────────────────────────────── */
+    .tab-nav {
+      display: flex; background: #1a1d27;
+      border-bottom: 1px solid #2d3148; flex-shrink: 0; padding: 0 20px;
+    }
+    .tab-btn {
+      padding: 8px 20px; background: transparent; border: none;
+      border-bottom: 2px solid transparent; color: #64748b;
+      font-size: 13px; cursor: pointer; transition: all 0.15s;
+    }
+    .tab-btn:hover { color: #94a3b8; }
+    .tab-btn.active { color: #a5b4fc; border-bottom-color: #6366f1; }
+
+    .tab-panel { flex: 1; overflow: hidden; display: none; }
+    .tab-panel.active { display: flex; }
+    #module-map { flex-direction: column; overflow-y: auto; }
+    #flow-anim  { flex-direction: column; overflow-y: auto; }
+    #dep-graph  { flex-direction: row; }
+
+    /* ════════════════════════════════════════════════════════════════════════
+       TAB 1 — DEPENDENCY GRAPH
+       ════════════════════════════════════════════════════════════════════════ */
+    #graph-wrap { flex: 1; }
+    #graph-wrap svg { width: 100%; height: 100%; display: block; }
+
+    .node circle { stroke-width: 2px; cursor: pointer; transition: opacity 0.2s; }
+    .node text   { font-size: 10px; pointer-events: none; fill: #cbd5e1; text-anchor: middle; dominant-baseline: central; }
+    .node.core circle { fill: #166534; stroke: #4ade80; }
+    .node.npm  circle { fill: #7c2d12; stroke: #fb923c; }
+    .node.node circle { fill: #1e3a5f; stroke: #60a5fa; }
+    .node.core text { fill: #86efac; font-weight: 600; }
+    .node.npm  text { fill: #fdba74; }
+    .node.node text { fill: #93c5fd; }
+    .node.dimmed circle  { opacity: 0.08; }
+    .node.dimmed text    { opacity: 0.08; }
+    .node.highlighted circle { filter: drop-shadow(0 0 8px currentColor); }
+
+    .link          { stroke-width: 1.2; stroke-opacity: 0.5; fill: none; transition: opacity 0.2s; }
+    .link.external { stroke: #334155; }
+    .link.internal { stroke: #6366f1; stroke-dasharray: 5 3; stroke-opacity: 0.75; }
+    .link.dimmed   { opacity: 0.04; }
+    .link.highlighted { stroke-width: 2; stroke-opacity: 1; }
+    .link.external.highlighted { stroke: #818cf8; }
+    .link.internal.highlighted { stroke: #a5b4fc; }
+
+    #graph-sidebar {
+      width: 240px; background: #1a1d27; border-left: 1px solid #2d3148;
+      padding: 16px; flex-shrink: 0; overflow-y: auto;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .legend h3, .info h3 {
+      font-size: 11px; text-transform: uppercase;
+      letter-spacing: 0.08em; color: #475569; margin-bottom: 8px;
+    }
+    .legend-item  { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 5px; color: #94a3b8; }
+    .legend-dot   { width: 12px; height: 12px; border-radius: 50%; border: 2px solid; flex-shrink: 0; }
+    .dot-core { background: #166534; border-color: #4ade80; }
+    .dot-npm  { background: #7c2d12; border-color: #fb923c; }
+    .dot-node { background: #1e3a5f; border-color: #60a5fa; }
+    .legend-line  { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #94a3b8; margin-bottom: 5px; }
+    .line-ext { width: 24px; height: 2px; background: #334155; flex-shrink: 0; }
+    .line-int {
+      width: 24px; height: 2px; flex-shrink: 0;
+      background: repeating-linear-gradient(90deg,#6366f1 0,#6366f1 5px,transparent 5px,transparent 8px);
+    }
+
+    .info { border-top: 1px solid #2d3148; padding-top: 14px; }
+    #info-name  { font-size: 13px; font-weight: 600; color: #e2e8f0; margin-bottom: 4px; word-break: break-all; }
+    #info-group { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 8px; }
+    #info-desc  { font-size: 12px; color: #64748b; line-height: 1.5; margin-bottom: 10px; }
+    .conn-section { margin-bottom: 8px; }
+    .conn-label   { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: #475569; margin-bottom: 4px; display: block; font-weight: 600; }
+    .conn-list    { list-style: none; }
+    .conn-list li { padding: 2px 0 2px 6px; color: #94a3b8; border-left: 2px solid #2d3148; margin-bottom: 2px; font-size: 11px; }
+
+    .placeholder { font-size: 12px; color: #334155; font-style: italic; }
+    .stats  { display: flex; gap: 8px; flex-wrap: wrap; }
+    .stat   { background: #0f1117; border: 1px solid #2d3148; border-radius: 4px; padding: 6px 10px; text-align: center; }
+    .stat-num   { font-size: 18px; font-weight: 700; color: #818cf8; }
+    .stat-label { font-size: 10px; color: #475569; text-transform: uppercase; letter-spacing: 0.05em; }
+
+    .filters    { display: flex; gap: 6px; flex-wrap: wrap; }
+    .filter-btn {
+      padding: 4px 10px; border-radius: 4px; border: 1px solid #2d3148;
+      background: #1a1d27; color: #94a3b8; font-size: 11px; cursor: pointer; transition: all 0.15s;
+    }
+    .filter-btn:hover  { border-color: #6366f1; color: #e2e8f0; }
+    .filter-btn.active { background: #312e81; border-color: #6366f1; color: #c7d2fe; }
+
+    .hint { font-size: 11px; color: #334155; line-height: 1.5; }
+    .hint strong { color: #475569; display: block; margin-bottom: 4px; }
+    .hint code   { color: #818cf8; }
+
+    .g-tooltip {
+      position: fixed; background: #1e293b; border: 1px solid #334155;
+      border-radius: 6px; padding: 8px 12px; font-size: 12px;
+      pointer-events: none; opacity: 0; transition: opacity 0.1s;
+      max-width: 200px; z-index: 100; line-height: 1.4;
+    }
+    .tt-name { color: #e2e8f0; display: block; margin-bottom: 2px; font-weight: 600; }
+    .tt-desc { color: #64748b; display: block; }
+
+    /* ════════════════════════════════════════════════════════════════════════
+       TAB 2 — MODULE MAP
+       ════════════════════════════════════════════════════════════════════════ */
+    .map-container { padding: 24px; max-width: 1080px; margin: 0 auto; width: 100%; }
+    .map-title { font-size: 14px; font-weight: 600; color: #a5b4fc; margin-bottom: 20px; }
+    .map-layer { margin-bottom: 22px; }
+    .map-layer-label {
+      font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em;
+      color: #475569; margin-bottom: 10px; padding-bottom: 4px; border-bottom: 1px solid #1e293b;
+    }
+    .map-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-start; }
+
+    .mod-card { border: 1px solid; border-radius: 6px; padding: 10px 14px; min-width: 130px; max-width: 210px; }
+    .mod-card.core { background: #0d1f14; border-color: #166534; }
+    .mod-card.npm  { background: #1c1008; border-color: #431407; }
+    .mod-card.node { background: #0c1828; border-color: #1e3a5f; }
+    .mod-name { font-size: 12px; font-weight: 600; margin-bottom: 3px; }
+    .mod-card.core .mod-name { color: #86efac; }
+    .mod-card.npm  .mod-name { color: #fdba74; }
+    .mod-card.node .mod-name { color: #93c5fd; }
+    .mod-role { font-size: 10px; color: #475569; line-height: 1.4; }
+    .mod-badge { font-size: 9px; text-transform: uppercase; letter-spacing: 0.07em; color: #334155; margin-bottom: 4px; }
+
+    .express-boundary {
+      border: 1px dashed #6366f1; border-radius: 8px; padding: 16px; margin-bottom: 22px; position: relative;
+    }
+    .boundary-label {
+      position: absolute; top: -10px; left: 16px;
+      background: #0f1117; padding: 0 8px;
+      font-size: 11px; color: #6366f1; font-weight: 600; letter-spacing: 0.04em;
+    }
+    .npm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+    .map-key-insight {
+      background: #1a1d27; border: 1px solid #2d3148; border-radius: 6px;
+      padding: 14px 18px; font-size: 12px; color: #64748b; line-height: 1.6; margin-top: 8px;
+    }
+    .map-key-insight strong { color: #94a3b8; }
+
+    /* ════════════════════════════════════════════════════════════════════════
+       TAB 3 — FLOW ANIMATION
+       ════════════════════════════════════════════════════════════════════════ */
+    .flow-container { padding: 24px; max-width: 980px; margin: 0 auto; width: 100%; }
+    .flow-header { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
+    .flow-title   { font-size: 14px; font-weight: 600; color: #a5b4fc; margin-bottom: 3px; }
+    .flow-subtitle { font-size: 12px; color: #64748b; font-family: monospace; }
+    .flow-controls { display: flex; gap: 8px; margin-left: auto; align-items: center; }
+    .flow-btn {
+      padding: 6px 16px; border-radius: 4px; border: 1px solid #2d3148;
+      background: #1a1d27; color: #94a3b8; font-size: 12px; cursor: pointer; transition: all 0.15s;
+    }
+    .flow-btn:hover { border-color: #6366f1; color: #e2e8f0; }
+    .flow-btn.primary { background: #312e81; border-color: #6366f1; color: #c7d2fe; }
+
+    .flow-progress { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+    .progress-bar  { flex: 1; height: 4px; background: #1e293b; border-radius: 2px; overflow: hidden; }
+    .progress-fill { height: 100%; background: #6366f1; border-radius: 2px; transition: width 0.4s ease; }
+    .progress-lbl  { font-size: 11px; color: #475569; white-space: nowrap; min-width: 70px; text-align: right; }
+
+    .flow-pipeline {
+      display: flex; align-items: stretch; gap: 2px; margin-bottom: 20px; flex-wrap: wrap;
+    }
+    .flow-stage {
+      flex: 1; min-width: 80px; max-width: 120px; padding: 10px 6px;
+      border: 1px solid #1e293b; border-radius: 6px; text-align: center;
+      transition: all 0.35s ease; background: #1a1d27; cursor: pointer;
+    }
+    .flow-stage:hover { border-color: #4a5568; }
+    .flow-stage.active { border-color: #6366f1; background: #1e1b4b; box-shadow: 0 0 14px rgba(99,102,241,0.3); }
+    .flow-stage.done   { border-color: #166534; background: #0d1f14; }
+    .flow-stage-num  { font-size: 10px; color: #334155; margin-bottom: 3px; }
+    .flow-stage.active .flow-stage-num { color: #818cf8; }
+    .flow-stage.done   .flow-stage-num { color: #4ade80; }
+    .flow-stage-name { font-size: 10px; font-weight: 600; color: #475569; margin-bottom: 3px; }
+    .flow-stage.active .flow-stage-name { color: #c7d2fe; }
+    .flow-stage.done   .flow-stage-name { color: #86efac; }
+    .flow-stage-mod  { font-size: 9px; color: #334155; font-family: monospace; }
+    .flow-stage.active .flow-stage-mod  { color: #818cf8; }
+    .flow-stage.done   .flow-stage-mod  { color: #4ade80; }
+    .flow-arrow { display: flex; align-items: center; color: #1e293b; font-size: 14px; padding: 0 1px; transition: color 0.35s; }
+    .flow-arrow.passed { color: #4ade80; }
+
+    .flow-detail {
+      background: #1a1d27; border: 1px solid #2d3148; border-radius: 6px;
+      padding: 18px 20px; min-height: 140px;
+    }
+    .fd-step  { font-size: 11px; color: #6366f1; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 8px; }
+    .fd-title { font-size: 15px; font-weight: 600; color: #e2e8f0; margin-bottom: 8px; }
+    .fd-desc  { font-size: 13px; color: #64748b; line-height: 1.6; margin-bottom: 12px; }
+    .fd-code  {
+      background: #0f1117; border: 1px solid #1e293b; border-radius: 4px;
+      padding: 10px 14px; font-size: 11px; font-family: monospace;
+      color: #86efac; white-space: pre; overflow-x: auto;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Express.js v5.2.1 — Module Visualizations</h1>
+    <p>Dependency Graph &middot; Module Map &middot; Request Flow</p>
+  </div>
+</header>
+
+<nav class="tab-nav">
+  <button class="tab-btn active" data-tab="dep-graph">Dependency Graph</button>
+  <button class="tab-btn" data-tab="module-map">Module Map</button>
+  <button class="tab-btn" data-tab="flow-anim">Request Flow</button>
+</nav>
+
+<!-- ══════════════════════════════════════════════════════════════════════════
+     TAB 1 — DEPENDENCY GRAPH
+     ══════════════════════════════════════════════════════════════════════════ -->
+<div class="tab-panel active" id="dep-graph">
+  <div id="graph-wrap"><svg id="graph-svg"></svg></div>
+
+  <div id="graph-sidebar">
+    <div class="legend">
+      <h3>Legend</h3>
+      <div class="legend-item"><div class="legend-dot dot-core"></div>Express core (lib/)</div>
+      <div class="legend-item"><div class="legend-dot dot-npm"></div>npm dependency</div>
+      <div class="legend-item"><div class="legend-dot dot-node"></div>Node.js built-in</div>
+      <div class="legend-line"><div class="line-ext"></div>external require</div>
+      <div class="legend-line"><div class="line-int"></div>internal lib→lib</div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="stat-num">6</div><div class="stat-label">Core</div></div>
+      <div class="stat"><div class="stat-num">28</div><div class="stat-label">npm</div></div>
+      <div class="stat"><div class="stat-num">7</div><div class="stat-label">Built-ins</div></div>
+    </div>
+
+    <div class="filters" id="graph-filters">
+      <button class="filter-btn active" data-filter="all">All</button>
+      <button class="filter-btn" data-filter="express.js">express.js</button>
+      <button class="filter-btn" data-filter="application.js">application.js</button>
+      <button class="filter-btn" data-filter="request.js">request.js</button>
+      <button class="filter-btn" data-filter="response.js">response.js</button>
+      <button class="filter-btn" data-filter="utils.js">utils.js</button>
+      <button class="filter-btn" data-filter="view.js">view.js</button>
+    </div>
+
+    <div class="info">
+      <h3>Node Inspector</h3>
+      <p class="placeholder" id="dep-placeholder">Click any node to see details</p>
+      <div id="dep-info" style="display:none">
+        <div id="info-name"></div>
+        <div id="info-group"></div>
+        <div id="info-desc"></div>
+        <div id="info-connections"></div>
+      </div>
+    </div>
+
+    <div class="hint">
+      <strong>KEY INSIGHT</strong>
+      Only the 6 green nodes ship in the <code>express</code> package.
+      Everything else is delegated — Express is thin orchestration, not fat implementation.
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════════════════
+     TAB 2 — MODULE MAP
+     ══════════════════════════════════════════════════════════════════════════ -->
+<div class="tab-panel" id="module-map">
+  <div class="map-container">
+    <div class="map-title">Express.js — Module Architecture Map</div>
+
+    <div class="express-boundary">
+      <div class="boundary-label">express npm package — ships ~6 lib/ files</div>
+
+      <div class="map-layer">
+        <div class="map-layer-label">Entry Point</div>
+        <div class="map-row">
+          <div class="mod-card core">
+            <div class="mod-name">express.js</div>
+            <div class="mod-role">Factory function. Creates the app, mixes in EventEmitter, sets req/res prototypes, re-exports built-in middleware.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="map-layer">
+        <div class="map-layer-label">Core Prototypes — required by express.js</div>
+        <div class="map-row">
+          <div class="mod-card core">
+            <div class="mod-name">application.js</div>
+            <div class="mod-role">App prototype. Settings registry, lazy router init, app.use(), app.listen(), app.render().</div>
+          </div>
+          <div class="mod-card core">
+            <div class="mod-name">request.js</div>
+            <div class="mod-role">Extends IncomingMessage. req.get(), req.ip(), req.accepts(), content negotiation.</div>
+          </div>
+          <div class="mod-card core">
+            <div class="mod-name">response.js</div>
+            <div class="mod-role">Extends ServerResponse. res.send(), res.json(), res.render(), res.cookie(), res.redirect().</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="map-layer">
+        <div class="map-layer-label">Internal Utilities — used by application.js and response.js</div>
+        <div class="map-row">
+          <div class="mod-card core">
+            <div class="mod-name">utils.js</div>
+            <div class="mod-role">ETag generation, MIME normalisation, trust-proxy compilation, charset injection, query string parsing setup.</div>
+          </div>
+          <div class="mod-card core">
+            <div class="mod-name">view.js</div>
+            <div class="mod-role">Template engine integration. Resolves view files by name, delegates rendering to the registered engine.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="map-layer">
+      <div class="map-layer-label">npm Dependencies — external, not shipped in the express package</div>
+      <div class="npm-grid">
+        <div class="mod-card npm"><div class="mod-badge">Routing</div><div class="mod-name">router</div><div class="mod-role">Full routing layer — route matching, middleware chains, next(). A separate npm package.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Middleware re-export</div><div class="mod-name">body-parser</div><div class="mod-role">JSON/urlencoded/raw/text body parsing. Re-exported as express.json() etc.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Middleware re-export</div><div class="mod-name">serve-static</div><div class="mod-role">Static file serving. Re-exported as express.static().</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Safety</div><div class="mod-name">finalhandler</div><div class="mod-role">Default error/completion handler. Safety net if no route matches or an error is thrown.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Response</div><div class="mod-name">send</div><div class="mod-role">File streaming with Range, ETag, conditional GET, dotfile protection. Powers res.sendFile().</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Response</div><div class="mod-name">mime-types</div><div class="mod-role">MIME type lookup. Expands 'html' → 'text/html; charset=utf-8'.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Response</div><div class="mod-name">statuses</div><div class="mod-role">Maps HTTP status codes to standard messages.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Response</div><div class="mod-name">content-disposition</div><div class="mod-role">Content-Disposition headers for file downloads.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Response</div><div class="mod-name">vary</div><div class="mod-role">Appends to Vary header without duplicates.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Request</div><div class="mod-name">accepts</div><div class="mod-role">Content negotiation against Accept headers. Powers req.accepts().</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Request</div><div class="mod-name">type-is</div><div class="mod-role">Content-Type detection for incoming requests. Powers req.is().</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Request</div><div class="mod-name">fresh</div><div class="mod-role">Cache freshness check (ETag/Last-Modified). Enables 304 short-circuit.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Request</div><div class="mod-name">range-parser</div><div class="mod-role">Parses Range headers for partial content responses.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Request</div><div class="mod-name">parseurl</div><div class="mod-role">URL parsing with memoisation — avoids re-parsing the same URL per request.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Request</div><div class="mod-name">proxy-addr</div><div class="mod-role">Resolves real client IP through a trusted proxy chain.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Security</div><div class="mod-name">escape-html</div><div class="mod-role">HTML-escapes strings for safe redirect response bodies.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Security</div><div class="mod-name">encodeurl</div><div class="mod-role">Encodes URLs for Location headers, handling already-encoded segments.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Security</div><div class="mod-name">cookie-signature</div><div class="mod-role">HMAC-based cookie signing for res.cookie() signed cookies.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Security ⚠</div><div class="mod-name">qs</div><div class="mod-role">Extended query string parsing. allowPrototypes:true creates prototype pollution risk (BUG-01).</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Utility</div><div class="mod-name">on-finished</div><div class="mod-role">Fires a callback when an HTTP message is fully sent or the connection drops.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Utility</div><div class="mod-name">merge-descriptors</div><div class="mod-role">Copies property descriptors between objects. Used for the EventEmitter and app prototype mixin.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Utility</div><div class="mod-name">once</div><div class="mod-role">Wraps a function so it can only be called once. Used for router init guard.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Utility</div><div class="mod-name">depd</div><div class="mod-role">Deprecation warnings. Fires once per call site, not on every request.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Utility</div><div class="mod-name">debug</div><div class="mod-role">Debug logging. Activated via DEBUG=express:* environment variable.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Utility</div><div class="mod-name">content-type</div><div class="mod-role">Parses/formats Content-Type headers including charset injection.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Utility</div><div class="mod-name">etag</div><div class="mod-role">Generates strong or weak ETags from Buffer or string content.</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Utility</div><div class="mod-name">cookie</div><div class="mod-role">Cookie serialisation and parsing for res.cookie() and res.clearCookie().</div></div>
+        <div class="mod-card npm"><div class="mod-badge">Utility</div><div class="mod-name">http-errors</div><div class="mod-role">Creates HTTP error objects with status codes. Used by res.format() for 406 errors.</div></div>
+      </div>
+    </div>
+
+    <div class="map-layer">
+      <div class="map-layer-label">Node.js Built-ins — platform primitives</div>
+      <div class="map-row">
+        <div class="mod-card node"><div class="mod-name">node:http</div><div class="mod-role">HTTP server. IncomingMessage and ServerResponse are the base prototypes for req/res.</div></div>
+        <div class="mod-card node"><div class="mod-name">node:events</div><div class="mod-role">EventEmitter. Mixed into the app object so apps can emit/listen to application events.</div></div>
+        <div class="mod-card node"><div class="mod-name">node:path</div><div class="mod-role">File path utilities: join, resolve, extname, basename, dirname.</div></div>
+        <div class="mod-card node"><div class="mod-name">node:net</div><div class="mod-role">Network utilities. isIP() used in req.ip validation.</div></div>
+        <div class="mod-card node"><div class="mod-name">node:fs</div><div class="mod-role">File system. fs.statSync() used in view file resolution (blocks event loop — BUG-06).</div></div>
+        <div class="mod-card node"><div class="mod-name">node:buffer</div><div class="mod-role">Buffer class for binary data. Byte-length calculations in res.send().</div></div>
+        <div class="mod-card node"><div class="mod-name">node:querystring</div><div class="mod-role">Simple query string parsing. Used when the query parser setting is 'simple'.</div></div>
+      </div>
+    </div>
+
+    <div class="map-key-insight">
+      <strong>Architectural insight:</strong> The express npm package ships only ~6 core files (~1000 lines of glue code).
+      Routing, body parsing, static serving, and all HTTP primitives are delegated to external packages.
+      When you run <code>npm install express</code>, you are primarily installing its dependency tree.
+      Express is thin orchestration — not fat implementation.
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════════════════
+     TAB 3 — FLOW ANIMATION
+     ══════════════════════════════════════════════════════════════════════════ -->
+<div class="tab-panel" id="flow-anim">
+  <div class="flow-container">
+    <div class="flow-header">
+      <div>
+        <div class="flow-title">Request Lifecycle — GET /user/0</div>
+        <div class="flow-subtitle">GET /user/0 HTTP/1.1  →  200 OK  application/json; charset=utf-8</div>
+      </div>
+      <div class="flow-controls">
+        <button class="flow-btn" id="flow-prev">← Prev</button>
+        <button class="flow-btn primary" id="flow-play">▶ Play</button>
+        <button class="flow-btn" id="flow-next">Next →</button>
+      </div>
+    </div>
+
+    <div class="flow-progress">
+      <div class="progress-bar"><div class="progress-fill" id="flow-prog-fill" style="width:0%"></div></div>
+      <div class="progress-lbl" id="flow-prog-lbl">0 / 9</div>
+    </div>
+
+    <div class="flow-pipeline" id="flow-pipeline"></div>
+
+    <div class="flow-detail" id="flow-detail">
+      <div class="fd-step">Press Play or click a stage to begin</div>
+      <div class="fd-title">GET /user/0 — 9-phase request lifecycle</div>
+      <div class="fd-desc">This animation traces a single HTTP GET request through the Express.js module stack. Each phase shows which module takes control, what it does, and what it hands off to the next stage.</div>
+    </div>
+  </div>
+</div>
+
+<div class="g-tooltip" id="g-tooltip">
+  <span class="tt-name" id="tt-name"></span>
+  <span class="tt-desc" id="tt-desc"></span>
+</div>
+
+<script>
+// ════════════════════════════════════════════════════════════════════════════
+// TAB SWITCHING
+// ════════════════════════════════════════════════════════════════════════════
+
+document.querySelectorAll(".tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById(btn.dataset.tab).classList.add("active");
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// TAB 1 — DEPENDENCY GRAPH DATA
+// ════════════════════════════════════════════════════════════════════════════
+
+const graphNodes = [
+  // Core lib/
+  { id: "express.js",     group: "core", r: 22, desc: "Factory and public API. Creates the app function, mixes in EventEmitter, sets req/res prototypes, re-exports built-in middleware." },
+  { id: "application.js", group: "core", r: 22, desc: "App prototype: settings registry, lazy router init, app.use(), app.listen(), app.render()." },
+  { id: "request.js",     group: "core", r: 22, desc: "Extends Node IncomingMessage: req.get(), req.ip(), req.accepts(), content negotiation." },
+  { id: "response.js",    group: "core", r: 22, desc: "Extends Node ServerResponse: res.send(), res.json(), res.render(), res.cookie(), res.redirect()." },
+  { id: "utils.js",       group: "core", r: 18, desc: "Internal utilities: ETag generation, MIME normalisation, trust-proxy compilation, charset injection." },
+  { id: "view.js",        group: "core", r: 18, desc: "Template engine integration: resolves view files by name, delegates rendering to the registered engine." },
+  // npm
+  { id: "router",              group: "npm", r: 16, desc: "Entire routing layer — route matching, middleware chains, next(). A fully separate npm package." },
+  { id: "body-parser",         group: "npm", r: 14, desc: "Request body parsing: JSON, urlencoded, raw, text. Re-exported as express.json() etc." },
+  { id: "serve-static",        group: "npm", r: 13, desc: "Static file serving middleware. Re-exported as express.static()." },
+  { id: "finalhandler",        group: "npm", r: 13, desc: "Default error/completion handler. Safety net for unhandled errors and finished requests." },
+  { id: "merge-descriptors",   group: "npm", r: 11, desc: "Copies property descriptors between objects. Used for the EventEmitter and app prototype mixin." },
+  { id: "accepts",             group: "npm", r: 12, desc: "Content negotiation against Accept headers. Powers req.accepts()." },
+  { id: "type-is",             group: "npm", r: 11, desc: "Content-Type detection for incoming requests. Powers req.is()." },
+  { id: "fresh",               group: "npm", r: 11, desc: "HTTP cache freshness check (ETag/Last-Modified). Enables 304 short-circuit in res.send()." },
+  { id: "range-parser",        group: "npm", r: 10, desc: "Parses Range headers for partial content responses." },
+  { id: "parseurl",            group: "npm", r: 10, desc: "URL parsing with memoisation — avoids re-parsing the same URL multiple times per request." },
+  { id: "proxy-addr",          group: "npm", r: 11, desc: "Resolves the real client IP through a trusted proxy chain." },
+  { id: "content-disposition", group: "npm", r: 11, desc: "Builds Content-Disposition headers for file downloads." },
+  { id: "http-errors",         group: "npm", r: 11, desc: "Creates HTTP error objects with status codes. Used by res.format() for 406 errors." },
+  { id: "depd",                group: "npm", r: 10, desc: "Deprecation warning utility. Fires once per call site, not on every request." },
+  { id: "encodeurl",           group: "npm", r: 10, desc: "Encodes URLs for Location headers, handling already-encoded segments safely." },
+  { id: "escape-html",         group: "npm", r: 10, desc: "HTML-escapes strings for safe inclusion in redirect response bodies." },
+  { id: "on-finished",         group: "npm", r: 10, desc: "Registers a callback when an HTTP message is fully sent or the connection drops." },
+  { id: "mime-types",          group: "npm", r: 12, desc: "MIME type lookup and content-type string expansion. html → text/html; charset=utf-8." },
+  { id: "statuses",            group: "npm", r: 11, desc: "Maps HTTP status codes to their standard messages." },
+  { id: "cookie-signature",    group: "npm", r: 10, desc: "HMAC-based cookie signing for res.cookie() signed cookies." },
+  { id: "cookie",              group: "npm", r: 10, desc: "Cookie serialisation and parsing. Used by res.cookie() and res.clearCookie()." },
+  { id: "send",                group: "npm", r: 12, desc: "File streaming with Range support, ETag, conditional GET, and dotfile protection." },
+  { id: "vary",                group: "npm", r: 10, desc: "Appends values to the Vary response header without duplicates." },
+  { id: "once",                group: "npm", r: 10, desc: "Wraps a function so it can only be called once. Used for router init guard." },
+  { id: "content-type",        group: "npm", r: 10, desc: "Parses and formats Content-Type headers including charset injection." },
+  { id: "etag",                group: "npm", r: 10, desc: "Generates strong or weak ETags from Buffer or string content." },
+  { id: "qs",                  group: "npm", r: 11, desc: "Extended query string parsing with nested objects. allowPrototypes:true creates prototype pollution risk (BUG-01)." },
+  { id: "debug",               group: "npm", r: 10, desc: "Lightweight debug logging. Activated via DEBUG=express:* env var." },
+  // Node.js built-ins
+  { id: "node:http",        group: "node", r: 14, desc: "HTTP server primitives. IncomingMessage and ServerResponse are the base prototypes for req/res." },
+  { id: "node:events",      group: "node", r: 11, desc: "EventEmitter. Mixed into the app object by express.js so apps can emit/listen to application events." },
+  { id: "node:path",        group: "node", r: 12, desc: "File path utilities: join, resolve, extname, basename, dirname." },
+  { id: "node:net",         group: "node", r: 10, desc: "Network utilities. isIP() used in req.ip validation." },
+  { id: "node:fs",          group: "node", r: 10, desc: "File system access. fs.statSync() used in view file resolution (synchronous — BUG-06)." },
+  { id: "node:buffer",      group: "node", r: 11, desc: "Buffer class for binary data. Used in res.send() for content-length calculation and ETag." },
+  { id: "node:querystring", group: "node", r: 10, desc: "Simple query string parsing. Used when query parser setting is 'simple'." },
+];
+
+const graphLinks = [
+  // ── Internal lib→lib (dashed indigo) ─────────────────────────────────────
+  { source: "express.js",     target: "application.js", type: "internal" },
+  { source: "express.js",     target: "request.js",     type: "internal" },
+  { source: "express.js",     target: "response.js",    type: "internal" },
+  { source: "application.js", target: "view.js",        type: "internal" },
+  { source: "application.js", target: "utils.js",       type: "internal" },
+  { source: "response.js",    target: "utils.js",       type: "internal" },
+
+  // ── express.js external ───────────────────────────────────────────────────
+  { source: "express.js", target: "router",            type: "external" },
+  { source: "express.js", target: "finalhandler",      type: "external" },
+  { source: "express.js", target: "merge-descriptors", type: "external" },
+  { source: "express.js", target: "body-parser",       type: "external" },
+  { source: "express.js", target: "serve-static",      type: "external" },
+  { source: "express.js", target: "node:events",       type: "external" },
+
+  // ── application.js external ───────────────────────────────────────────────
+  { source: "application.js", target: "finalhandler", type: "external" },
+  { source: "application.js", target: "debug",        type: "external" },
+  { source: "application.js", target: "router",       type: "external" },
+  { source: "application.js", target: "once",         type: "external" },
+  { source: "application.js", target: "node:path",    type: "external" },
+  { source: "application.js", target: "node:http",    type: "external" },
+
+  // ── request.js external ───────────────────────────────────────────────────
+  { source: "request.js", target: "accepts",      type: "external" },
+  { source: "request.js", target: "node:net",     type: "external" },
+  { source: "request.js", target: "type-is",      type: "external" },
+  { source: "request.js", target: "node:http",    type: "external" },
+  { source: "request.js", target: "fresh",        type: "external" },
+  { source: "request.js", target: "range-parser", type: "external" },
+  { source: "request.js", target: "parseurl",     type: "external" },
+  { source: "request.js", target: "proxy-addr",   type: "external" },
+
+  // ── response.js external ──────────────────────────────────────────────────
+  { source: "response.js", target: "content-disposition", type: "external" },
+  { source: "response.js", target: "http-errors",         type: "external" },
+  { source: "response.js", target: "depd",                type: "external" },
+  { source: "response.js", target: "encodeurl",           type: "external" },
+  { source: "response.js", target: "escape-html",         type: "external" },
+  { source: "response.js", target: "node:http",           type: "external" },
+  { source: "response.js", target: "on-finished",         type: "external" },
+  { source: "response.js", target: "mime-types",          type: "external" },
+  { source: "response.js", target: "node:path",           type: "external" },
+  { source: "response.js", target: "statuses",            type: "external" },
+  { source: "response.js", target: "cookie-signature",    type: "external" },
+  { source: "response.js", target: "cookie",              type: "external" },
+  { source: "response.js", target: "send",                type: "external" },
+  { source: "response.js", target: "vary",                type: "external" },
+  { source: "response.js", target: "node:buffer",         type: "external" },
+
+  // ── utils.js external ─────────────────────────────────────────────────────
+  { source: "utils.js", target: "node:http",        type: "external" },
+  { source: "utils.js", target: "content-type",     type: "external" },
+  { source: "utils.js", target: "etag",             type: "external" },
+  { source: "utils.js", target: "mime-types",       type: "external" },
+  { source: "utils.js", target: "proxy-addr",       type: "external" },
+  { source: "utils.js", target: "qs",               type: "external" },
+  { source: "utils.js", target: "node:querystring", type: "external" },
+  { source: "utils.js", target: "node:buffer",      type: "external" },
+
+  // ── view.js external ──────────────────────────────────────────────────────
+  { source: "view.js", target: "debug",     type: "external" },
+  { source: "view.js", target: "node:path", type: "external" },
+  { source: "view.js", target: "node:fs",   type: "external" },
+];
+
+// ════════════════════════════════════════════════════════════════════════════
+// TAB 1 — D3 FORCE GRAPH
+// ════════════════════════════════════════════════════════════════════════════
+
+(function initDepGraph() {
+  const svg       = d3.select("#graph-svg");
+  const container = svg.append("g");
+  let selectedNode = null;
+
+  const zoom = d3.zoom()
+    .scaleExtent([0.2, 3])
+    .on("zoom", e => container.attr("transform", e.transform));
+  svg.call(zoom);
+
+  const defs = svg.append("defs");
+  [["arr-ext", "#334155"], ["arr-int", "#6366f1"], ["arr-active", "#818cf8"]].forEach(([id, fill]) => {
+    defs.append("marker")
+      .attr("id", id)
+      .attr("viewBox", "0 -4 8 8")
+      .attr("refX", 22).attr("refY", 0)
+      .attr("markerWidth", 6).attr("markerHeight", 6)
+      .attr("orient", "auto")
+      .append("path").attr("d", "M0,-4L8,0L0,4").attr("fill", fill);
+  });
+
+  const sim = d3.forceSimulation(graphNodes)
+    .force("link",      d3.forceLink(graphLinks).id(d => d.id)
+                          .distance(d => d.type === "internal" ? 120 : 80).strength(0.5))
+    .force("charge",    d3.forceManyBody().strength(d => d.group === "core" ? -500 : -160))
+    .force("center",    d3.forceCenter(0, 0))
+    .force("collision", d3.forceCollide().radius(d => d.r + 8));
+
+  const link = container.append("g").selectAll("line")
+    .data(graphLinks).join("line")
+    .attr("class", d => "link " + d.type)
+    .attr("marker-end", d => d.type === "internal" ? "url(#arr-int)" : "url(#arr-ext)");
+
+  const node = container.append("g").selectAll("g")
+    .data(graphNodes).join("g")
+    .attr("class", d => "node " + d.group)
+    .call(d3.drag()
+      .on("start", (e, d) => { if (!e.active) sim.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; })
+      .on("drag",  (e, d) => { d.fx = e.x; d.fy = e.y; })
+      .on("end",   (e, d) => { if (!e.active) sim.alphaTarget(0); d.fx = null; d.fy = null; })
+    )
+    .on("click",     onNodeClick)
+    .on("mouseover", onNodeOver)
+    .on("mouseout",  onNodeOut);
+
+  node.append("circle").attr("r", d => d.r);
+  node.append("text")
+    .text(d => d.id.replace("node:", ""))
+    .attr("dy", "0.35em")
+    .style("font-size", d => d.group === "core" ? "10px" : "9px");
+
+  sim.on("tick", () => {
+    link.attr("x1", d => d.source.x).attr("y1", d => d.source.y)
+        .attr("x2", d => d.target.x).attr("y2", d => d.target.y);
+    node.attr("transform", d => "translate(" + d.x + "," + d.y + ")");
+  });
+
+  // Tooltip
+  const tooltip = document.getElementById("g-tooltip");
+  const ttName  = document.getElementById("tt-name");
+  const ttDesc  = document.getElementById("tt-desc");
+  function onNodeOver(e, d) {
+    ttName.textContent = d.id;
+    ttDesc.textContent = d.desc;
+    tooltip.style.opacity = "1";
+    tooltip.style.left = (e.clientX + 14) + "px";
+    tooltip.style.top  = (e.clientY - 10) + "px";
+  }
+  function onNodeOut() { tooltip.style.opacity = "0"; }
+
+  // Highlight helpers
+  function gid(d) { return typeof d === "object" ? d.id : d; }
+  function connectedSet(nodeId) {
+    const s = new Set([nodeId]);
+    graphLinks.forEach(l => {
+      if (gid(l.source) === nodeId) s.add(gid(l.target));
+      if (gid(l.target) === nodeId) s.add(gid(l.source));
+    });
+    return s;
+  }
+  function applyHighlight(nodeId) {
+    const s = connectedSet(nodeId);
+    node.classed("dimmed",      d => !s.has(d.id));
+    node.classed("highlighted", d => d.id === nodeId);
+    link.classed("dimmed",      d => gid(d.source) !== nodeId && gid(d.target) !== nodeId);
+    link.classed("highlighted", d => gid(d.source) === nodeId || gid(d.target) === nodeId);
+    link.attr("marker-end", d => {
+      const isHit = gid(d.source) === nodeId || gid(d.target) === nodeId;
+      return isHit ? "url(#arr-active)" : (d.type === "internal" ? "url(#arr-int)" : "url(#arr-ext)");
+    });
+  }
+  function clearHighlight() {
+    node.classed("dimmed", false).classed("highlighted", false);
+    link.classed("dimmed", false).classed("highlighted", false);
+    link.attr("marker-end", d => d.type === "internal" ? "url(#arr-int)" : "url(#arr-ext)");
+  }
+
+  function onNodeClick(e, d) {
+    e.stopPropagation();
+    if (selectedNode === d.id) { selectedNode = null; clearHighlight(); hideInfo(); }
+    else { selectedNode = d.id; applyHighlight(d.id); showInfo(d); }
+  }
+  svg.on("click", () => { selectedNode = null; clearHighlight(); hideInfo(); });
+
+  // Info panel
+  const groupLabel = { core: "Express core (lib/)", npm: "npm dependency", node: "Node.js built-in" };
+  const groupColor = { core: "#4ade80", npm: "#fb923c", node: "#60a5fa" };
+  function showInfo(d) {
+    document.getElementById("dep-placeholder").style.display = "none";
+    document.getElementById("dep-info").style.display = "block";
+    document.getElementById("info-name").textContent = d.id;
+    const grp = document.getElementById("info-group");
+    grp.textContent = groupLabel[d.group]; grp.style.color = groupColor[d.group];
+    document.getElementById("info-desc").textContent = d.desc;
+
+    const deps   = graphLinks.filter(l => gid(l.source) === d.id).map(l => gid(l.target));
+    const usedBy = graphLinks.filter(l => gid(l.target) === d.id).map(l => gid(l.source));
+    const connDiv = document.getElementById("info-connections");
+    while (connDiv.firstChild) connDiv.removeChild(connDiv.firstChild);
+    [["Depends on", deps], ["Used by", usedBy]].forEach(([label, items]) => {
+      if (!items.length) return;
+      const sec = document.createElement("div"); sec.className = "conn-section";
+      const lbl = document.createElement("span"); lbl.className = "conn-label";
+      lbl.textContent = label + " (" + items.length + ")"; sec.appendChild(lbl);
+      const ul = document.createElement("ul"); ul.className = "conn-list";
+      items.forEach(name => { const li = document.createElement("li"); li.textContent = name; ul.appendChild(li); });
+      sec.appendChild(ul); connDiv.appendChild(sec);
+    });
+  }
+  function hideInfo() {
+    document.getElementById("dep-placeholder").style.display = "block";
+    document.getElementById("dep-info").style.display = "none";
+  }
+
+  // Filter buttons
+  document.getElementById("graph-filters").addEventListener("click", e => {
+    const btn = e.target.closest(".filter-btn");
+    if (!btn) return;
+    const f = btn.dataset.filter;
+    selectedNode = null; hideInfo();
+    document.querySelectorAll("#graph-filters .filter-btn").forEach(b =>
+      b.classList.toggle("active", b.dataset.filter === f)
+    );
+    if (f === "all") clearHighlight(); else applyHighlight(f);
+  });
+
+  // Initial fit
+  setTimeout(() => {
+    const wrap = document.getElementById("graph-wrap");
+    svg.transition().duration(800).call(
+      zoom.transform,
+      d3.zoomIdentity.translate(wrap.clientWidth / 2, wrap.clientHeight / 2).scale(0.72)
+    );
+  }, 900);
+}());
+
+// ════════════════════════════════════════════════════════════════════════════
+// TAB 3 — FLOW ANIMATION
+// ════════════════════════════════════════════════════════════════════════════
+
+const FLOW_STEPS = [
+  {
+    name: "TCP/HTTP",    module: "node:http",
+    title: "TCP connection established — node:http creates req and res",
+    desc:  "The browser opens a TCP connection and sends the raw HTTP/1.1 request bytes. Node.js's built-in http module reads the bytes off the socket and constructs an IncomingMessage (req) and a ServerResponse (res). At this point Express has not been invoked — these are plain Node.js objects.",
+    code:  "// node:http internals (simplified)\nconst req = new IncomingMessage(socket);\nconst res = new ServerResponse(req);\nserver.emit('request', req, res);"
+  },
+  {
+    name: "Entry",       module: "express.js",
+    title: "Express app function invoked — prototype injection active",
+    desc:  "The 'request' event triggers the Express app function. At startup, express.js already called Object.setPrototypeOf(req, app.request) and Object.setPrototypeOf(res, app.response) (application.js:169–170). All Express helper methods are now available on req/res without copying any properties. The app calls router.handle() to begin route matching.",
+    code:  "// Startup (done once):\nObject.setPrototypeOf(req, this.request);\nObject.setPrototypeOf(res, this.response);\n\n// Per-request:\napp.handle(req, res, finalhandler(req, res));"
+  },
+  {
+    name: "Routing",     module: "router",
+    title: "router package walks the middleware stack",
+    desc:  "Express delegates routing entirely to the external 'router' npm package. The router walks its layer stack in order: global middleware first, then route-specific middleware, then matched handlers. For GET /user/0, it matches the app.get('/user/:id') route and extracts the :id param. req.params is populated.",
+    code:  "// router (external npm package)\nLayer.match('/user/:id', '/user/0');\n// → req.params = { id: '0' }\n// Advances to next matching layer via next()"
+  },
+  {
+    name: "Req enrich",  module: "request.js",
+    title: "Request helpers available via request.js prototype",
+    desc:  "The Express helpers on req are now active. Calls to req.ip resolve through proxy-addr using the trust proxy setting. Calls to req.accepts('json') delegate to the accepts package, which parses the Accept header. Calls to req.is() use type-is. These all run lazily — only if the handler or middleware calls them.",
+    code:  "// lib/request.js — prototype methods\nreq.ip      → proxy-addr(req, trust)\nreq.accepts → accepts(req.headers)\nreq.is      → typeis(req, types)\nreq.params  → { id: '0' }  // set by router"
+  },
+  {
+    name: "Middleware",  module: "finalhandler",
+    title: "Global middleware chain completes — finalhandler on standby",
+    desc:  "All registered global middleware (e.g. express.json()) runs in sequence. For this GET request, express.json() checks Content-Type — it is not application/json, so it passes through via next(). finalhandler was registered at the start of the request as the error/completion fallback. A route matched, so finalhandler stands by unused.",
+    code:  "// finalhandler registered as fallback\nconst done = finalhandler(req, res, opts);\nrouter.handle(req, res, done);\n// express.json() passes through (GET, no body)\n// Route matched — done() is never called"
+  },
+  {
+    name: "Handler",     module: "application.js",
+    title: "Route handler executes — user code runs",
+    desc:  "The matched route handler fires. The user's handler reads req.params.id = '0', fetches a user record, and calls res.json({ id: 0, name: 'Alice' }). Control now passes entirely to response.js.",
+    code:  "app.get('/user/:id', (req, res) => {\n  const user = db.find(req.params.id);\n  // req.params.id = '0'\n  res.json(user); // → response.js\n});"
+  },
+  {
+    name: "res.json()",  module: "response.js",
+    title: "response.js serializes payload and sets Content-Type",
+    desc:  "res.json() stringifies the object with JSON.stringify. It then calls res.set('Content-Type', 'application/json'). Internally, res.set() passes the type through mime-types, which expands it to 'application/json; charset=utf-8'. utils.js setCharset() handles the charset injection using the content-type package.",
+    code:  "// lib/response.js\nconst body = JSON.stringify({ id: 0, name: 'Alice' });\nres.set('Content-Type', 'application/json');\n// mime-types → 'application/json; charset=utf-8'\n// utils.js setCharset() injects charset"
+  },
+  {
+    name: "ETag/Length", module: "utils.js",
+    title: "Content-Length, ETag, and cache validation",
+    desc:  "res.send() (called internally by res.json) uses node:buffer to calculate the byte length of the JSON string and sets Content-Length. The etag package generates a strong ETag from the body. The fresh package checks the request's If-None-Match header — if it matches the ETag, a 304 Not Modified is sent instead. Here no match exists, so 200 proceeds.",
+    code:  "// lib/response.js → lib/utils.js\nconst len = Buffer.byteLength(body, 'utf8');\nres.set('Content-Length', len);\nconst tag = etag(body);         // strong ETag\nres.set('ETag', tag);\nif (fresh(req.headers, headers)) {\n  res.statusCode = 304;  // cache hit\n}"
+  },
+  {
+    name: "Response",    module: "node:http",
+    title: "node:http flushes headers and body to the TCP socket",
+    desc:  "res.end(body) is called. Node.js's ServerResponse serializes all headers (Status-Line, Content-Type, Content-Length, ETag, Date) and writes them followed by the body bytes to the TCP socket. The on-finished package fires any registered cleanup callbacks. The browser receives: 200 OK with application/json body. Request-response cycle complete.",
+    code:  "// node:http internals\nres.writeHead(200, {\n  'Content-Type':   'application/json; charset=utf-8',\n  'Content-Length': '27',\n  'ETag':           '\"1b9d6bcd\"'\n});\nres.end('{\"id\":0,\"name\":\"Alice\"}');\nonFinished(res, () => cleanup());"
+  }
+];
+
+let currentStep = -1;
+let playTimer   = null;
+const PLAY_MS   = 2400;
+
+(function buildPipeline() {
+  const pipeline = document.getElementById("flow-pipeline");
+  FLOW_STEPS.forEach((step, i) => {
+    if (i > 0) {
+      const arr = document.createElement("div");
+      arr.className = "flow-arrow"; arr.id = "farr-" + i; arr.textContent = "›";
+      pipeline.appendChild(arr);
+    }
+    const stage = document.createElement("div");
+    stage.className = "flow-stage"; stage.id = "fstage-" + i;
+    stage.setAttribute("role", "button"); stage.setAttribute("tabindex", "0");
+    stage.addEventListener("click", () => { stopPlay(); goToStep(i); });
+
+    const num  = document.createElement("div"); num.className  = "flow-stage-num";  num.textContent  = i + 1;
+    const name = document.createElement("div"); name.className = "flow-stage-name"; name.textContent = step.name;
+    const mod  = document.createElement("div"); mod.className  = "flow-stage-mod";  mod.textContent  = step.module;
+    stage.appendChild(num); stage.appendChild(name); stage.appendChild(mod);
+    pipeline.appendChild(stage);
+  });
+}());
+
+function goToStep(i) { currentStep = i; renderFlow(); }
+
+function renderFlow() {
+  const total = FLOW_STEPS.length;
+  FLOW_STEPS.forEach((_, i) => {
+    const el = document.getElementById("fstage-" + i);
+    el.classList.remove("active", "done");
+    if (i < currentStep) el.classList.add("done");
+    if (i === currentStep) el.classList.add("active");
+    if (i > 0) document.getElementById("farr-" + i).classList.toggle("passed", i <= currentStep);
+  });
+
+  const pct = currentStep < 0 ? 0 : Math.round(((currentStep + 1) / total) * 100);
+  document.getElementById("flow-prog-fill").style.width = pct + "%";
+  document.getElementById("flow-prog-lbl").textContent =
+    (currentStep < 0 ? 0 : currentStep + 1) + " / " + total;
+
+  const detail = document.getElementById("flow-detail");
+  while (detail.firstChild) detail.removeChild(detail.firstChild);
+
+  if (currentStep < 0) {
+    const s = document.createElement("div"); s.className = "fd-step";  s.textContent = "Press Play or click a stage to begin";
+    const t = document.createElement("div"); t.className = "fd-title"; t.textContent = "GET /user/0 — 9-phase request lifecycle";
+    const d = document.createElement("div"); d.className = "fd-desc";
+    d.textContent = "This animation traces a single HTTP GET request through the Express.js module stack. Each phase shows which module takes control, what it does, and what it hands off to the next stage.";
+    detail.appendChild(s); detail.appendChild(t); detail.appendChild(d);
+    return;
+  }
+
+  const s  = FLOW_STEPS[currentStep];
+  const se = document.createElement("div"); se.className = "fd-step";  se.textContent = "Phase " + (currentStep + 1) + " — " + s.module;
+  const te = document.createElement("div"); te.className = "fd-title"; te.textContent = s.title;
+  const de = document.createElement("div"); de.className = "fd-desc";  de.textContent = s.desc;
+  const ce = document.createElement("div"); ce.className = "fd-code";  ce.textContent = s.code;
+  detail.appendChild(se); detail.appendChild(te); detail.appendChild(de); detail.appendChild(ce);
+}
+
+function startPlay() {
+  if (playTimer) return;
+  const btn = document.getElementById("flow-play");
+  btn.textContent = "⏸ Pause"; btn.classList.add("primary");
+  if (currentStep >= FLOW_STEPS.length - 1) currentStep = -1;
+  function tick() {
+    if (currentStep >= FLOW_STEPS.length - 1) { stopPlay(); return; }
+    currentStep++; renderFlow();
+    playTimer = setTimeout(tick, PLAY_MS);
+  }
+  tick();
+}
+function stopPlay() {
+  clearTimeout(playTimer); playTimer = null;
+  const btn = document.getElementById("flow-play");
+  btn.textContent = "▶ Play"; btn.classList.remove("primary");
+}
+
+document.getElementById("flow-play").addEventListener("click", () => {
+  if (playTimer) stopPlay(); else startPlay();
+});
+document.getElementById("flow-next").addEventListener("click", () => {
+  stopPlay();
+  if (currentStep < FLOW_STEPS.length - 1) { currentStep++; renderFlow(); }
+});
+document.getElementById("flow-prev").addEventListener("click", () => {
+  stopPlay();
+  if (currentStep > 0) { currentStep--; renderFlow(); }
+});
+
+renderFlow();
+</script>
+</body>
+</html>
